@@ -28,7 +28,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setStatusBarColor(Color.rgb(250, 247, 244));
+        try { getWindow().setStatusBarColor(Color.rgb(250, 247, 244)); } catch (Exception ignored) { }
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -62,13 +62,17 @@ public class MainActivity extends Activity {
     }
 
     private boolean online() {
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        NetworkCapabilities nc = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
-        return nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            NetworkCapabilities nc = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /** Funzioni chiamabili dalla pagina web come Android.nome(). */
-    private class Bridge {
+    public class Bridge {
         @JavascriptInterface public boolean serviceOn() { return SwipeService.instance != null; }
 
         @JavascriptInterface public boolean tinderInstalled() {
