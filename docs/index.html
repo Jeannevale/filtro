@@ -187,7 +187,8 @@ $('btnShow').onclick = () => { const p=$('dump'); p.hidden=!p.hidden; p.textCont
     $('update').innerHTML = `<div class="notice">C'è una nuova versione dell'app da installare. <a href="#" id="lnkApk">Scarica</a></div>`;
     $('lnkApk').onclick = e => { e.preventDefault(); A.openUrl(rules.apkUrl); };
   }
-  $('foot').textContent = `regole v${rules.version||'?'} · app v${nv||'anteprima'}`;
+  $('foot').innerHTML = `regole v${rules.version||'?'} · app v${nv||'anteprima'}<br><a href="#" id="lnkDl" style="color:var(--rose);font-weight:600">Scarica l'ultima versione dell'app</a>`;
+  $('lnkDl').onclick = e => { e.preventDefault(); A.openUrl(rules.apkUrl); };
 })();
 </script>
 </body>
