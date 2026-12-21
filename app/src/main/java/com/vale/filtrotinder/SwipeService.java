@@ -213,6 +213,7 @@ public class SwipeService extends AccessibilityService {
     }
 
     private void ask(String msg) {
+        try { diagnose(); } catch (Throwable ignored) { }   // salva da sola cosa vedeva, da mandare a Claude
         awaiting = true;
         say(msg);
         setDecisionVisible(true);
@@ -225,7 +226,7 @@ public class SwipeService extends AccessibilityService {
         setDecisionVisible(false);
         if (like) liked++; else left++;
         say(like ? "Like ❤" : "Sinistra");
-        closeThenSwipe(like);
+        later(() -> closeThenSwipe(like), 0);
     }
 
     private void closeThenSwipe(boolean right) {
@@ -268,12 +269,13 @@ public class SwipeService extends AccessibilityService {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         float w = dm.widthPixels, hgt = dm.heightPixels;
 
-        float sx = w * frac(0.32, 0.68);
+        // Android rifiuta gesti fuori dallo schermo: tutti i punti restano dentro.
+        float sx = w * frac(0.35, 0.65);
         float sy = hgt * frac(0.42, 0.62);
-        float ex = right ? w * frac(1.08, 1.40) : -w * frac(0.08, 0.40);
-        float ey = sy + hgt * frac(-0.14, 0.14);
-        float cx = (sx + ex) / 2 + w * frac(-0.08, 0.08);
-        float cy = Math.min(sy, ey) + hgt * frac(-0.10, 0.06);
+        float ex = right ? w * frac(0.90, 0.98) : w * frac(0.02, 0.10);
+        float ey = clamp(sy + hgt * frac(-0.14, 0.14), hgt * 0.2f, hgt * 0.85f);
+        float cx = clamp((sx + ex) / 2 + w * frac(-0.08, 0.08), 1, w - 1);
+        float cy = clamp(Math.min(sy, ey) + hgt * frac(-0.10, 0.06), hgt * 0.15f, hgt * 0.85f);
 
         Path p = new Path();
         p.moveTo(sx, sy);
@@ -295,7 +297,7 @@ public class SwipeService extends AccessibilityService {
         Rect r = new Rect();
         n.getBoundsInScreen(r);
         Path p = new Path();
-        p.moveTo(r.exactCenterX() + (float) frac(-6, 6), r.exactCenterY() + (float) frac(-6, 6));
+        p.moveTo(Math.max(1, r.exactCenterX() + frac(-6, 6)), Math.max(1, r.exactCenterY() + frac(-6, 6)));
         dispatchGesture(new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, between(40, 120)))
                 .build(), null, null);
@@ -509,7 +511,18 @@ public class SwipeService extends AccessibilityService {
 
     // ------------------------------------------------------------------ utilità
 
-    private void later(Runnable r, long ms) { h.postDelayed(r, ms); }
+    /** Ogni passo è protetto: un errore ferma il giro e lo mostra, senza far chiudere l'app. */
+    private void later(Runnable r, long ms) {
+        h.postDelayed(() -> {
+            try { r.run(); }
+            catch (Throwable t) {
+                Store.put(this, Store.DUMP, "ERRORE: " + android.util.Log.getStackTraceString(t));
+                stopRun("errore (" + t.getClass().getSimpleName() + "): manda la diagnosi a Claude");
+            }
+        }, ms);
+    }
+
+    private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
     private long between(long a, long b) { return a + (long) (rnd.nextDouble() * Math.max(0, b - a)); }
 
