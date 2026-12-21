@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "minNativeVersion": 4,
   "apkUrl": "https://github.com/Jeannevale/filtro/releases/latest/download/FiltroTinder.apk",
 
@@ -10,7 +10,7 @@
     "Ingegneria": ["ingenieur", "ingegner", "engineer", "engineering"]
   },
 
-  "askIfNoJob": true,
+  "askIfNoJob": false,
 
   "infoHints": ["open profile", "apri profilo", "profil öffnen", "profil anzeigen", "mostra profilo", "show profile", "more info", "mehr info", "altre info", "info", "expand"],
   "infoIdHints": ["info", "expand"],
