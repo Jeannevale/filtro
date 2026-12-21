@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -52,7 +53,7 @@ public class SwipeService extends AccessibilityService {
     private Button bLike, bNo, bPause;
 
     private boolean running, awaiting, profileOpen;
-    private int seen, liked, left, sessionMax, nextBreakAt, sameSig;
+    private int seen, liked, left, sessionMax, nextBreakAt, sameSig, waits;
     private String lastSig = "";
 
     // ------------------------------------------------------------------ ciclo di vita
@@ -96,26 +97,31 @@ public class SwipeService extends AccessibilityService {
         running = true;
         awaiting = false;
         profileOpen = false;
-        seen = liked = left = sameSig = 0;
+        seen = liked = left = sameSig = waits = 0;
         lastSig = "";
         sessionMax = rules.sessionMin + rnd.nextInt(Math.max(1, rules.sessionMax - rules.sessionMin + 1));
         nextBreakAt = nextBreakGap();
         say("Apro Tinder…  ·  " + keywords.size() + " parole chiave");
         saveStats("in corso");
 
+        openTinder();
+        later(this::step, between(3000, 5500));
+    }
+
+    private void openTinder() {
         Intent i = getPackageManager().getLaunchIntentForPackage(TINDER);
         if (i != null) {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         }
-        later(this::step, between(3000, 5500));
     }
 
     private void resume() {
         running = true;
         awaiting = false;
         profileOpen = false;
-        sameSig = 0;
+        sameSig = waits = 0;
+        lastSig = "";
         bPause.setText("⏸");
         setDecisionVisible(false);
         if (seen >= sessionMax) sessionMax = seen + rules.sessionMin;
@@ -141,12 +147,21 @@ public class SwipeService extends AccessibilityService {
     private void step() {
         if (!running || awaiting) return;
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (!isTinder(root)) {
-            say("Aspetto Tinder sulla pagina degli swipe…");
+        AccessibilityNodeInfo root = tinderRoot();
+        if (root == null) {
+            waits++;
+            if (waits == 2) saveDump();
+            if (waits == 3) {
+                say("Tinder non è davanti: lo riapro…");
+                openTinder();
+            } else if (waits > 8) {
+                stopRun("non vedo Tinder: aprilo e premi ▶");
+                return;
+            } else say("Aspetto Tinder sulla pagina degli swipe…");
             later(this::step, between(2500, 4500));
             return;
         }
+        waits = 0;
 
         List<String> lines = texts(root);
         String all = String.join("\n", lines).toLowerCase(Locale.ROOT);
@@ -164,6 +179,7 @@ public class SwipeService extends AccessibilityService {
         String sig = signature(lines);
         if (sig.equals(lastSig)) {
             if (++sameSig >= 3) {
+                saveDump();
                 stopRun("lo swipe non sembra funzionare (premi 🔍)");
                 return;
             }
@@ -176,7 +192,6 @@ public class SwipeService extends AccessibilityService {
         AccessibilityNodeInfo info = findInfo(root, getResources().getDisplayMetrics().heightPixels, 0);
         if (info != null) {
             click(info);
-            profileOpen = true;
             later(() -> analyze(lines), between(rules.readMin, rules.readMax));
         } else {
             profileOpen = false;
@@ -186,9 +201,16 @@ public class SwipeService extends AccessibilityService {
 
     private void analyze(List<String> cardLines) {
         if (!running) return;
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = tinderRoot();
         LinkedHashSet<String> merged = new LinkedHashSet<>(cardLines);
-        if (isTinder(root)) merged.addAll(texts(root));
+        // "Indietro" serve solo se il profilo si è davvero aperto, altrimenti farebbe uscire da Tinder.
+        profileOpen = false;
+        if (root != null) {
+            List<String> now = texts(root);
+            merged.addAll(now);
+            profileOpen = !new LinkedHashSet<>(now).equals(new LinkedHashSet<>(cardLines))
+                    && findInfo(root, getResources().getDisplayMetrics().heightPixels, 0) == null;
+        }
         List<String> lines = new ArrayList<>(merged);
 
         String hitLine = null, hitWord = null;
@@ -253,7 +275,7 @@ public class SwipeService extends AccessibilityService {
             nextBreakAt = seen + nextBreakGap();
             say("Pausa di " + (wait / 60000 + 1) + " min…  ·  " + counts());
         } else {
-            say("…  ·  " + counts());
+            say("Prossimo tra " + (wait / 1000 + 1) + " s  ·  " + counts());
         }
         later(this::step, wait);
     }
@@ -270,7 +292,8 @@ public class SwipeService extends AccessibilityService {
         float w = dm.widthPixels, hgt = dm.heightPixels;
 
         // Android rifiuta gesti fuori dallo schermo: tutti i punti restano dentro.
-        float sx = w * frac(0.35, 0.65);
+        // Corsa lunga (almeno mezzo schermo): se è corta Tinder riporta la carta al centro.
+        float sx = right ? w * frac(0.18, 0.36) : w * frac(0.64, 0.82);
         float sy = hgt * frac(0.42, 0.62);
         float ex = right ? w * frac(0.90, 0.98) : w * frac(0.02, 0.10);
         float ey = clamp(sy + hgt * frac(-0.14, 0.14), hgt * 0.2f, hgt * 0.85f);
@@ -304,6 +327,17 @@ public class SwipeService extends AccessibilityService {
     }
 
     // ------------------------------------------------------------------ lettura schermo
+
+    /** Finestra di Tinder anche quando quella "attiva" è la nostra barra. */
+    private AccessibilityNodeInfo tinderRoot() {
+        AccessibilityNodeInfo a = getRootInActiveWindow();
+        if (isTinder(a)) return a;
+        for (AccessibilityWindowInfo win : getWindows()) {
+            AccessibilityNodeInfo r = win.getRoot();
+            if (isTinder(r)) return r;
+        }
+        return null;
+    }
 
     private static boolean isTinder(AccessibilityNodeInfo root) {
         return root != null && root.getPackageName() != null && TINDER.contentEquals(root.getPackageName());
@@ -373,14 +407,21 @@ public class SwipeService extends AccessibilityService {
 
     private static String signature(List<String> lines) {
         StringBuilder b = new StringBuilder();
-        for (int i = 0; i < Math.min(4, lines.size()); i++) b.append(lines.get(i)).append('|');
+        for (int i = 0; i < lines.size(); i++) b.append(lines.get(i)).append('|');
         return b.toString();
     }
 
     /** Diagnosi: elenca cosa vede il servizio, per tarare rules.json su Tinder vero. */
     private void diagnose() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        saveDump();
+        say("Diagnosi salvata: apri Filtro Tinder → Copia diagnosi");
+    }
+
+    private void saveDump() {
+        AccessibilityNodeInfo root = tinderRoot();
+        if (root == null) root = getRootInActiveWindow();
         StringBuilder b = new StringBuilder();
+        b.append("stato: ").append(status == null ? "" : status.getText()).append('\n');
         if (root == null) b.append("Nessuna finestra leggibile.");
         else {
             b.append("pkg=").append(root.getPackageName()).append('\n');
@@ -388,7 +429,6 @@ public class SwipeService extends AccessibilityService {
         }
         String d = b.length() > 15000 ? b.substring(0, 15000) + "\n…(tagliato)" : b.toString();
         Store.put(this, Store.DUMP, d);
-        say("Diagnosi salvata: apri Filtro Tinder → Copia diagnosi");
     }
 
     private static void dumpNode(AccessibilityNodeInfo n, StringBuilder b, int depth) {
