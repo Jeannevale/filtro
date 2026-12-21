@@ -18,7 +18,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      - run: echo "sdk.dir=$ANDROID_HOME" > local.properties
       - run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
       - run: cp app/build/outputs/apk/debug/app-debug.apk FiltroTinder.apk
       - uses: softprops/action-gh-release@v2
