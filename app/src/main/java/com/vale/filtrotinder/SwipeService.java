@@ -513,7 +513,7 @@ public class SwipeService extends AccessibilityService {
 
     private long between(long a, long b) { return a + (long) (rnd.nextDouble() * Math.max(0, b - a)); }
 
-    private double frac(double a, double b) { return a + rnd.nextDouble() * (b - a); }
+    private float frac(double a, double b) { return (float) (a + rnd.nextDouble() * (b - a)); }
 
     private static String shorten(String s) {
         String t = s.replace('\n', ' ');
