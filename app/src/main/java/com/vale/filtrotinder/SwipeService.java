@@ -1,0 +1,524 @@
+package com.vale.filtrotinder;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Servizio di accessibilità: agisce solo dentro Tinder e solo dopo "Avvia".
+ * Swipe a sinistra automatici; ogni like passa dalla conferma di Vale.
+ * Le regole (parole, tempi, come trovare il lavoro) arrivano da rules.json.
+ */
+public class SwipeService extends AccessibilityService {
+
+    static volatile SwipeService instance;
+    private static final String TINDER = "com.tinder";
+
+    private final Random rnd = new Random();
+    private Rules rules = new Rules();
+    private List<String> keywords = new ArrayList<>();
+    private Handler h;
+    private WindowManager wm;
+    private LinearLayout panel;
+    private TextView status;
+    private Button bLike, bNo, bPause;
+
+    private boolean running, awaiting, profileOpen;
+    private int seen, liked, left, sessionMax, nextBreakAt, sameSig;
+    private String lastSig = "";
+
+    // ------------------------------------------------------------------ ciclo di vita
+
+    @Override
+    protected void onServiceConnected() {
+        instance = this;
+        h = new Handler(Looper.getMainLooper());
+        wm = getSystemService(WindowManager.class);
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { /* ciclo a tempo */ }
+
+    @Override public void onInterrupt() { stopRun("interrotto dal sistema"); }
+
+    @Override
+    public void onDestroy() {
+        instance = null;
+        if (h != null) h.removeCallbacksAndMessages(null);
+        hidePanel();
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------------ avvio / stop
+
+    void startRun() {
+        h.removeCallbacksAndMessages(null);
+        showPanel();
+        setDecisionVisible(false);
+        bPause.setText("⏸");
+        say("Carico le regole…");
+        new Thread(() -> {
+            Rules r = Rules.load(this);
+            h.post(() -> begin(r));
+        }).start();
+    }
+
+    private void begin(Rules r) {
+        rules = r;
+        keywords = rules.keywords(this);
+        running = true;
+        awaiting = false;
+        profileOpen = false;
+        seen = liked = left = sameSig = 0;
+        lastSig = "";
+        sessionMax = rules.sessionMin + rnd.nextInt(Math.max(1, rules.sessionMax - rules.sessionMin + 1));
+        nextBreakAt = nextBreakGap();
+        say("Apro Tinder…  ·  " + keywords.size() + " parole chiave");
+        saveStats("in corso");
+
+        Intent i = getPackageManager().getLaunchIntentForPackage(TINDER);
+        if (i != null) {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        }
+        later(this::step, between(3000, 5500));
+    }
+
+    private void resume() {
+        running = true;
+        awaiting = false;
+        profileOpen = false;
+        sameSig = 0;
+        bPause.setText("⏸");
+        setDecisionVisible(false);
+        if (seen >= sessionMax) sessionMax = seen + rules.sessionMin;
+        say("Riprendo…  ·  " + counts());
+        saveStats("in corso");
+        later(this::step, between(1500, 3500));
+    }
+
+    private void stopRun(String why) {
+        running = false;
+        awaiting = false;
+        if (h != null) h.removeCallbacksAndMessages(null);
+        if (panel != null) {
+            setDecisionVisible(false);
+            bPause.setText("▶");
+            say("Fermo: " + why + "  ·  " + counts());
+        }
+        saveStats("fermo: " + why);
+    }
+
+    // ------------------------------------------------------------------ passo principale
+
+    private void step() {
+        if (!running || awaiting) return;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (!isTinder(root)) {
+            say("Aspetto Tinder sulla pagina degli swipe…");
+            later(this::step, between(2500, 4500));
+            return;
+        }
+
+        List<String> lines = texts(root);
+        String all = String.join("\n", lines).toLowerCase(Locale.ROOT);
+        if (containsAny(all, rules.stopWords)) {
+            buzz();
+            stopRun("match o like finiti: guarda tu");
+            return;
+        }
+        if (lines.isEmpty()) {
+            say("Non leggo nessun testo: premi 🔍 e manda la diagnosi");
+            later(this::step, between(4000, 7000));
+            return;
+        }
+
+        String sig = signature(lines);
+        if (sig.equals(lastSig)) {
+            if (++sameSig >= 3) {
+                stopRun("lo swipe non sembra funzionare (premi 🔍)");
+                return;
+            }
+        } else {
+            sameSig = 0;
+            lastSig = sig;
+        }
+
+        say("Guardo il profilo…  ·  " + counts());
+        AccessibilityNodeInfo info = findInfo(root, getResources().getDisplayMetrics().heightPixels, 0);
+        if (info != null) {
+            click(info);
+            profileOpen = true;
+            later(() -> analyze(lines), between(rules.readMin, rules.readMax));
+        } else {
+            profileOpen = false;
+            later(() -> analyze(lines), between(900, 2600));
+        }
+    }
+
+    private void analyze(List<String> cardLines) {
+        if (!running) return;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        LinkedHashSet<String> merged = new LinkedHashSet<>(cardLines);
+        if (isTinder(root)) merged.addAll(texts(root));
+        List<String> lines = new ArrayList<>(merged);
+
+        String hitLine = null, hitWord = null;
+        outer:
+        for (String kw : keywords) {
+            for (String l : lines) {
+                if (matches(l, kw)) { hitLine = l; hitWord = kw; break outer; }
+            }
+        }
+        String job = guessJob(lines);
+        String name = lines.isEmpty() ? "" : lines.get(0);
+
+        if (hitLine != null) {
+            ask("❤ «" + hitWord + "»: " + shorten(hitLine) + "\nMetto like?");
+        } else if (job == null && rules.askIfNoJob) {
+            ask("Lavoro non trovato (" + shorten(name) + "). Like o no?");
+        } else {
+            say("Lavoro: " + (job == null ? "—" : shorten(job)) + " → sinistra");
+            left++;
+            closeThenSwipe(false);
+        }
+    }
+
+    private void ask(String msg) {
+        awaiting = true;
+        say(msg);
+        setDecisionVisible(true);
+        buzz();
+    }
+
+    private void decide(boolean like) {
+        if (!running || !awaiting) return;
+        awaiting = false;
+        setDecisionVisible(false);
+        if (like) liked++; else left++;
+        say(like ? "Like ❤" : "Sinistra");
+        closeThenSwipe(like);
+    }
+
+    private void closeThenSwipe(boolean right) {
+        if (profileOpen) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            profileOpen = false;
+            later(() -> swipe(right), between(700, 2200));
+        } else {
+            later(() -> swipe(right), between(300, 1200));
+        }
+    }
+
+    private void afterSwipe() {
+        seen++;
+        saveStats("in corso");
+        if (seen >= sessionMax) {
+            stopRun("sessione finita (" + seen + " profili), riprendi più tardi");
+            return;
+        }
+        long wait = between(rules.stepMin, rules.stepMax);
+        if (rnd.nextDouble() < rules.distractProb) wait += between(rules.distractMin, rules.distractMax);
+        if (seen >= nextBreakAt) {
+            wait += between(rules.breakMinMs, rules.breakMaxMs);
+            nextBreakAt = seen + nextBreakGap();
+            say("Pausa di " + (wait / 60000 + 1) + " min…  ·  " + counts());
+        } else {
+            say("…  ·  " + counts());
+        }
+        later(this::step, wait);
+    }
+
+    private int nextBreakGap() {
+        return rules.breakEveryMin + rnd.nextInt(Math.max(1, rules.breakEveryMax - rules.breakEveryMin + 1));
+    }
+
+    // ------------------------------------------------------------------ gesti
+
+    private void swipe(boolean right) {
+        if (!running) return;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float w = dm.widthPixels, hgt = dm.heightPixels;
+
+        float sx = w * frac(0.32, 0.68);
+        float sy = hgt * frac(0.42, 0.62);
+        float ex = right ? w * frac(1.08, 1.40) : -w * frac(0.08, 0.40);
+        float ey = sy + hgt * frac(-0.14, 0.14);
+        float cx = (sx + ex) / 2 + w * frac(-0.08, 0.08);
+        float cy = Math.min(sy, ey) + hgt * frac(-0.10, 0.06);
+
+        Path p = new Path();
+        p.moveTo(sx, sy);
+        p.quadTo(cx, cy, ex, ey);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, between(rules.swipeMsMin, rules.swipeMsMax)))
+                .build();
+        boolean ok = dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) { afterSwipe(); }
+            @Override public void onCancelled(GestureDescription d) { stopRun("swipe annullato dal sistema"); }
+        }, null);
+        if (!ok) stopRun("non riesco a fare lo swipe");
+    }
+
+    private void click(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo c = n;
+        while (c != null && !c.isClickable()) c = c.getParent();
+        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        Path p = new Path();
+        p.moveTo(r.exactCenterX() + (float) frac(-6, 6), r.exactCenterY() + (float) frac(-6, 6));
+        dispatchGesture(new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, between(40, 120)))
+                .build(), null, null);
+    }
+
+    // ------------------------------------------------------------------ lettura schermo
+
+    private static boolean isTinder(AccessibilityNodeInfo root) {
+        return root != null && root.getPackageName() != null && TINDER.contentEquals(root.getPackageName());
+    }
+
+    private static List<String> texts(AccessibilityNodeInfo root) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        collect(root, out, 0);
+        return new ArrayList<>(out);
+    }
+
+    private static void collect(AccessibilityNodeInfo n, Set<String> out, int depth) {
+        if (n == null || depth > 60) return;
+        if (n.getText() != null) add(out, n.getText().toString());
+        if (n.getContentDescription() != null) add(out, n.getContentDescription().toString());
+        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out, depth + 1);
+    }
+
+    private static void add(Set<String> out, String s) {
+        String t = s.trim();
+        if (!t.isEmpty() && t.length() < 600) out.add(t);
+    }
+
+    private AccessibilityNodeInfo findInfo(AccessibilityNodeInfo n, int screenH, int depth) {
+        if (n == null || depth > 60) return null;
+        String id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName().toLowerCase(Locale.ROOT);
+        String d = n.getContentDescription() == null ? "" : n.getContentDescription().toString().toLowerCase(Locale.ROOT);
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        // Esclude barra in alto e barra in basso (dove c'è il TUO profilo).
+        boolean mid = r.centerY() > screenH * 0.15 && r.centerY() < screenH * 0.88;
+        if (mid && (containsAny(id, rules.infoIdHints) || containsAny(d, rules.infoHints))) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo f = findInfo(n.getChild(i), screenH, depth + 1);
+            if (f != null) return f;
+        }
+        return null;
+    }
+
+    private String guessJob(List<String> lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            String l = lines.get(i).toLowerCase(Locale.ROOT).replace(":", "").trim();
+            for (String lab : rules.jobLabels) {
+                if (l.equals(lab) && i + 1 < lines.size()) return lines.get(i + 1);
+                if (l.startsWith(lab + " ") && l.length() > lab.length() + 2) return lines.get(i);
+            }
+        }
+        for (String l : lines) {
+            if (l.length() <= rules.jobLineMaxLen && !l.matches(".*[.!?].*") && rules.jobLine.matcher(l).find()) return l;
+        }
+        return null;
+    }
+
+    /** Parole corte (es. "IT") solo come parola intera e con le maiuscole; le altre ovunque. */
+    private static boolean matches(String line, String kw) {
+        if (kw.length() <= 3) {
+            return Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(kw) + "(?![\\p{L}\\p{N}])")
+                    .matcher(line).find();
+        }
+        return line.toLowerCase(Locale.ROOT).contains(kw.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean containsAny(String s, String[] words) {
+        for (String w : words) if (!w.isEmpty() && s.contains(w)) return true;
+        return false;
+    }
+
+    private static String signature(List<String> lines) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(4, lines.size()); i++) b.append(lines.get(i)).append('|');
+        return b.toString();
+    }
+
+    /** Diagnosi: elenca cosa vede il servizio, per tarare rules.json su Tinder vero. */
+    private void diagnose() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        StringBuilder b = new StringBuilder();
+        if (root == null) b.append("Nessuna finestra leggibile.");
+        else {
+            b.append("pkg=").append(root.getPackageName()).append('\n');
+            dumpNode(root, b, 0);
+        }
+        String d = b.length() > 15000 ? b.substring(0, 15000) + "\n…(tagliato)" : b.toString();
+        Store.put(this, Store.DUMP, d);
+        say("Diagnosi salvata: apri Filtro Tinder → Copia diagnosi");
+    }
+
+    private static void dumpNode(AccessibilityNodeInfo n, StringBuilder b, int depth) {
+        if (n == null || depth > 40) return;
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        String cls = n.getClassName() == null ? "?" : n.getClassName().toString();
+        cls = cls.substring(cls.lastIndexOf('.') + 1);
+        for (int i = 0; i < Math.min(depth, 12); i++) b.append("  ");
+        b.append(cls)
+                .append(n.getViewIdResourceName() != null ? " #" + n.getViewIdResourceName() : "")
+                .append(n.getText() != null ? " t=\"" + n.getText() + "\"" : "")
+                .append(n.getContentDescription() != null ? " d=\"" + n.getContentDescription() + "\"" : "")
+                .append(n.isClickable() ? " [click]" : "")
+                .append(' ').append(r.toShortString()).append('\n');
+        for (int i = 0; i < n.getChildCount(); i++) dumpNode(n.getChild(i), b, depth + 1);
+    }
+
+    private void saveStats(String state) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("seen", seen).put("liked", liked).put("left", left)
+                    .put("state", state).put("ts", System.currentTimeMillis());
+            Store.put(this, Store.STATS, o.toString());
+        } catch (Exception ignored) { }
+    }
+
+    // ------------------------------------------------------------------ barra sovrapposta
+
+    private void showPanel() {
+        if (panel != null) return;
+        int pad = dp(8);
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(pad * 2, pad, pad * 2, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(238, 38, 30, 34));
+        bg.setCornerRadius(dp(18));
+        panel.setBackground(bg);
+
+        status = new TextView(this);
+        status.setTextColor(Color.WHITE);
+        status.setTextSize(14);
+        panel.addView(status);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        bLike = smallButton("❤ Like", Color.rgb(232, 76, 110));
+        bLike.setOnClickListener(v -> decide(true));
+        bNo = smallButton("✗ No", Color.rgb(110, 110, 120));
+        bNo.setOnClickListener(v -> decide(false));
+        bPause = smallButton("⏸", Color.rgb(70, 62, 68));
+        bPause.setOnClickListener(v -> { if (running) stopRun("in pausa"); else resume(); });
+        Button bDiag = smallButton("🔍", Color.rgb(70, 62, 68));
+        bDiag.setOnClickListener(v -> diagnose());
+        Button bClose = smallButton("✕", Color.rgb(70, 62, 68));
+        bClose.setOnClickListener(v -> { stopRun("chiuso"); hidePanel(); });
+
+        row.addView(bLike);
+        row.addView(bNo);
+        row.addView(bPause);
+        row.addView(bDiag);
+        row.addView(bClose);
+        panel.addView(row);
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP;
+        lp.y = dp(30);
+        lp.horizontalMargin = 0.03f;
+        wm.addView(panel, lp);
+    }
+
+    private void hidePanel() {
+        if (panel != null && wm != null) {
+            try { wm.removeView(panel); } catch (Exception ignored) { }
+        }
+        panel = null;
+    }
+
+    private Button smallButton(String text, int color) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(14));
+        b.setBackground(d);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+        lp.setMargins(0, dp(6), dp(8), 0);
+        b.setLayoutParams(lp);
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        return b;
+    }
+
+    private void setDecisionVisible(boolean v) {
+        if (bLike == null) return;
+        bLike.setVisibility(v ? View.VISIBLE : View.GONE);
+        bNo.setVisibility(v ? View.VISIBLE : View.GONE);
+    }
+
+    private void buzz() {
+        Vibrator v = getSystemService(Vibrator.class);
+        if (v != null) v.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE));
+    }
+
+    private void say(String s) { if (status != null) status.setText(s); }
+
+    private String counts() { return "visti " + seen + " · like " + liked + " · sinistra " + left; }
+
+    // ------------------------------------------------------------------ utilità
+
+    private void later(Runnable r, long ms) { h.postDelayed(r, ms); }
+
+    private long between(long a, long b) { return a + (long) (rnd.nextDouble() * Math.max(0, b - a)); }
+
+    private double frac(double a, double b) { return a + rnd.nextDouble() * (b - a); }
+
+    private static String shorten(String s) {
+        String t = s.replace('\n', ' ');
+        return t.length() > 90 ? t.substring(0, 90) + "…" : t;
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+}

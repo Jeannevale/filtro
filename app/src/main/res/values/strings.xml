@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Filtro Tinder</string>
+    <string name="service_name">Filtro Tinder</string>
+    <string name="service_desc">Legge i profili su Tinder, cerca il lavoro e fa swipe a sinistra; per i like chiede sempre conferma. Agisce solo dentro Tinder e solo quando premi Avvia.</string>
+</resources>

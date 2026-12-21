@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "minNativeVersion": 2,
+  "apkUrl": "https://github.com/Jeannevale/filtro/releases/latest/download/FiltroTinder.apk",
+
+  "defaultKeywords": {
+    "Informatica": ["informatik", "informatica", "informatico", "software", "entwickler", "developer", "programmier", "programmatore", "IT", "data scien", "computer", "devops", "backend", "frontend", "fullstack"],
+    "Agricoltura": ["landwirt", "landwirtschaft", "bauer", "agrar", "farmer", "agricolt", "agronom"],
+    "Allevamento di maiali": ["schwein", "ferkel", "sauen", "schweinezucht", "schweinemast", "maial", "suin", "allevament", "allevator", "viehzucht", "tierhalt", "pig farm", "pigs"],
+    "Ingegneria": ["ingenieur", "ingegner", "engineer", "engineering"]
+  },
+
+  "askIfNoJob": true,
+
+  "infoHints": ["open profile", "apri profilo", "profil öffnen", "profil anzeigen", "mostra profilo", "show profile", "more info", "mehr info", "altre info", "info", "expand"],
+  "infoIdHints": ["info", "expand"],
+  "jobLabels": ["lavoro", "professione", "occupazione", "job", "job title", "beruf", "arbeit", "work"],
+  "jobLineRegex": "(?i)(\\blavora\\b|\\bpresso\\b|\\barbeitet\\b|\\bbei\\b|\\bworks?\\b|\\bat\\b|@)",
+  "jobLineMaxLen": 60,
+  "stopWords": ["it's a match", "it’s a match", "è un match", "e' un match", "es ist ein match", "out of likes", "keine likes mehr", "hai esaurito i like", "like esauriti", "hai finito i like"],
+
+  "timing": {
+    "stepMinMs": 2200, "stepMaxMs": 8700,
+    "distractProb": 0.15, "distractMinMs": 8000, "distractMaxMs": 33000,
+    "breakEveryMin": 12, "breakEveryMax": 25,
+    "breakMinMs": 90000, "breakMaxMs": 270000,
+    "sessionMin": 40, "sessionMax": 70,
+    "swipeMsMin": 170, "swipeMsMax": 640,
+    "readMinMs": 1400, "readMaxMs": 3800
+  }
+}
