@@ -208,8 +208,11 @@ public class SwipeService extends AccessibilityService {
         if (root != null) {
             List<String> now = texts(root);
             merged.addAll(now);
-            profileOpen = !new LinkedHashSet<>(now).equals(new LinkedHashSet<>(cardLines))
-                    && findInfo(root, getResources().getDisplayMetrics().heightPixels, 0) == null;
+            LinkedHashSet<String> added = new LinkedHashSet<>(now);
+            added.removeAll(cardLines);
+            LinkedHashSet<String> gone = new LinkedHashSet<>(cardLines);
+            gone.removeAll(now);
+            profileOpen = added.size() + gone.size() >= 2;
         }
         List<String> lines = new ArrayList<>(merged);
 
@@ -288,6 +291,10 @@ public class SwipeService extends AccessibilityService {
 
     private void swipe(boolean right) {
         if (!running) return;
+        if (tinderRoot() == null) {      // mai swipare fuori da Tinder
+            later(this::step, between(800, 1500));
+            return;
+        }
         DisplayMetrics dm = getResources().getDisplayMetrics();
         float w = dm.widthPixels, hgt = dm.heightPixels;
 
