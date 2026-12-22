@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "minNativeVersion": 5,
+  "version": 4,
+  "minNativeVersion": 6,
   "apkUrl": "https://github.com/Jeannevale/filtro/releases/latest/download/FiltroTinder.apk",
 
   "defaultKeywords": {
@@ -14,6 +14,10 @@
 
   "infoHints": ["open profile", "apri profilo", "profil öffnen", "profil anzeigen", "mostra profilo", "show profile", "more info", "mehr info", "altre info", "info", "expand"],
   "infoIdHints": ["info", "expand"],
+  "nopeNames": ["nope", "no", "pass", "passen", "nein", "passa", "dislike", "gefällt mir nicht", "non mi piace"],
+  "likeNames": ["like", "gefällt mir", "mi piace"],
+  "nopeIds": ["gamepad_pass_button", "gamepad_nope_button", "pass_button", "nope_button"],
+  "likeIds": ["gamepad_like_button", "like_button"],
   "jobLabels": ["lavoro", "professione", "occupazione", "job", "job title", "beruf", "arbeit", "work"],
   "jobLineRegex": "(?i)(\\blavora\\b|\\bpresso\\b|\\barbeitet\\b|\\bbei\\b|\\bworks?\\b|\\bat\\b|@)",
   "jobLineMaxLen": 60,

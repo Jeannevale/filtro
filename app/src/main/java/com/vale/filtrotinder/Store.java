@@ -7,7 +7,7 @@ import android.content.SharedPreferences;
 final class Store {
     /** Indirizzo della parte web (GitHub Pages). Cambiarlo richiede una nuova APK. */
     static final String BASE_URL = "https://jeannevale.github.io/filtro/";
-    static final int NATIVE_VERSION = 5;
+    static final int NATIVE_VERSION = 6;
 
     private Store() {}
 

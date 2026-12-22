@@ -26,6 +26,10 @@ final class Rules {
     Pattern jobLine = Pattern.compile("(?i)(\\blavora\\b|\\bpresso\\b|\\barbeitet\\b|\\bbei\\b|\\bworks?\\b|\\bat\\b|@)");
     int jobLineMaxLen = 60;
     String[] stopWords = {"it's a match", "è un match", "es ist ein match", "out of likes", "keine likes mehr", "like esauriti"};
+    String[] nopeNames = {"nope", "no", "pass", "passen", "nein", "passa", "dislike", "gefällt mir nicht", "non mi piace"};
+    String[] likeNames = {"like", "gefällt mir", "mi piace"};
+    String[] nopeIds = {"gamepad_pass_button", "gamepad_nope_button", "pass_button", "nope_button"};
+    String[] likeIds = {"gamepad_like_button", "like_button"};
     boolean askIfNoJob = true;
 
     long stepMin = 2200, stepMax = 8700;
@@ -71,6 +75,10 @@ final class Rules {
     private void apply(JSONObject o) throws Exception {
         infoHints = arr(o, "infoHints", infoHints);
         infoIdHints = arr(o, "infoIdHints", infoIdHints);
+        nopeNames = arr(o, "nopeNames", nopeNames);
+        likeNames = arr(o, "likeNames", likeNames);
+        nopeIds = arr(o, "nopeIds", nopeIds);
+        likeIds = arr(o, "likeIds", likeIds);
         jobLabels = arr(o, "jobLabels", jobLabels);
         if (o.has("jobLineRegex")) jobLine = Pattern.compile(o.getString("jobLineRegex"));
         jobLineMaxLen = o.optInt("jobLineMaxLen", jobLineMaxLen);

@@ -43,6 +43,10 @@ public class SwipeService extends AccessibilityService {
     static volatile SwipeService instance;
     private static final String TINDER = "com.tinder";
 
+    private static final Pattern NAME_AGE = Pattern.compile("^\\p{L}[\\p{L} .'’-]{0,30},?\\s+(1[89]|[2-9]\\d)(,.*)?$");
+    private static final Pattern NAME = Pattern.compile("^\\p{L}[\\p{L} .'’-]{0,30},?$");
+    private static final Pattern AGE = Pattern.compile("^,?\\s*(1[89]|[2-9]\\d)$");
+
     private final Random rnd = new Random();
     private Rules rules = new Rules();
     private List<String> keywords = new ArrayList<>();
@@ -52,7 +56,7 @@ public class SwipeService extends AccessibilityService {
     private TextView status;
     private Button bLike, bNo, bPause;
 
-    private boolean running, awaiting, profileOpen;
+    private boolean running, awaiting, profileOpen, decided, lastRight, retrying;
     private int seen, liked, left, sessionMax, nextBreakAt, sameSig, waits;
     private String lastSig = "";
 
@@ -99,6 +103,7 @@ public class SwipeService extends AccessibilityService {
         profileOpen = false;
         seen = liked = left = sameSig = waits = 0;
         lastSig = "";
+        decided = retrying = false;
         sessionMax = rules.sessionMin + rnd.nextInt(Math.max(1, rules.sessionMax - rules.sessionMin + 1));
         nextBreakAt = nextBreakGap();
         say("Apro Tinder…  ·  " + keywords.size() + " parole chiave");
@@ -122,6 +127,7 @@ public class SwipeService extends AccessibilityService {
         profileOpen = false;
         sameSig = waits = 0;
         lastSig = "";
+        decided = retrying = false;
         bPause.setText("⏸");
         setDecisionVisible(false);
         if (seen >= sessionMax) sessionMax = seen + rules.sessionMin;
@@ -186,6 +192,18 @@ public class SwipeService extends AccessibilityService {
         } else {
             sameSig = 0;
             lastSig = sig;
+            decided = false;
+        }
+        retrying = false;
+        // Stessa persona dopo uno scarto: non la rianalizza, chiude il profilo e riprova.
+        // Dopo un like invece si richiede sempre conferma (potrebbe essere un'omonima).
+        if (decided && !lastRight) {
+            retrying = true;
+            say("Ancora la stessa persona, riprovo…  ·  " + counts());
+            if (sameSig == 1) saveDump();
+            profileOpen = sameSig == 1;      // 1° tentativo: chiude il profilo; 2°: swipe sulla carta
+            later(() -> act(false), between(500, 1400));
+            return;
         }
 
         say("Guardo il profilo…  ·  " + counts());
@@ -255,16 +273,65 @@ public class SwipeService extends AccessibilityService {
     }
 
     private void closeThenSwipe(boolean right) {
-        if (profileOpen) {
+        later(() -> act(right), between(300, 1200));
+    }
+
+    /** Prima scelta: il pulsante di Tinder, che vale anche a profilo aperto. Altrimenti chiude e swipa. */
+    private void act(boolean right) {
+        if (!running) return;
+        AccessibilityNodeInfo root = tinderRoot();
+        AccessibilityNodeInfo btn = root == null ? null
+                : findButton(root, right, getResources().getDisplayMetrics().heightPixels, 0);
+        if (btn != null) {
+            profileOpen = false;
+            click(btn);
+            done(right);
+        } else if (profileOpen) {
             performGlobalAction(GLOBAL_ACTION_BACK);
             profileOpen = false;
-            later(() -> swipe(right), between(700, 2200));
+            later(() -> swipe(right), between(900, 2200));
         } else {
-            later(() -> swipe(right), between(300, 1200));
+            swipe(right);
         }
     }
 
+    private void done(boolean right) {
+        decided = true;
+        lastRight = right;
+        afterSwipe();
+    }
+
+    private AccessibilityNodeInfo findButton(AccessibilityNodeInfo n, boolean right, int screenH, int depth) {
+        if (n == null || depth > 60) return null;
+        String id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName().toLowerCase(Locale.ROOT);
+        id = id.substring(id.lastIndexOf('/') + 1);
+        String d = n.getContentDescription() == null ? "" : n.getContentDescription().toString().toLowerCase(Locale.ROOT).trim();
+        String t = n.getText() == null ? "" : n.getText().toString().toLowerCase(Locale.ROOT).trim();
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        // Solo nomi esatti: mai "Super Like" o la scheda "Likes".
+        String[] names = right ? rules.likeNames : rules.nopeNames;
+        String[] ids = right ? rules.likeIds : rules.nopeIds;
+        if (n.isVisibleToUser() && r.centerY() > screenH * 0.55
+                && (equalsAny(d, names) || equalsAny(t, names) || equalsAny(id, ids))) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo f = findButton(n.getChild(i), right, screenH, depth + 1);
+            if (f != null) return f;
+        }
+        return null;
+    }
+
+    private static boolean equalsAny(String s, String[] words) {
+        for (String w : words) if (!w.isEmpty() && s.equals(w)) return true;
+        return false;
+    }
+
     private void afterSwipe() {
+        if (retrying) {                  // tentativo ripetuto: non conta come nuovo profilo
+            retrying = false;
+            later(this::step, between(rules.stepMin, rules.stepMin + 2000));
+            return;
+        }
         seen++;
         saveStats("in corso");
         if (seen >= sessionMax) {
@@ -314,7 +381,7 @@ public class SwipeService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, between(rules.swipeMsMin, rules.swipeMsMax)))
                 .build();
         boolean ok = dispatchGesture(g, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription d) { afterSwipe(); }
+            @Override public void onCompleted(GestureDescription d) { done(right); }
             @Override public void onCancelled(GestureDescription d) { stopRun("swipe annullato dal sistema"); }
         }, null);
         if (!ok) stopRun("non riesco a fare lo swipe");
@@ -413,6 +480,13 @@ public class SwipeService extends AccessibilityService {
     }
 
     private static String signature(List<String> lines) {
+        // Nome + età identificano la persona, qualunque foto sia mostrata.
+        for (int i = 0; i < lines.size(); i++) {
+            String l = lines.get(i);
+            if (NAME_AGE.matcher(l).matches()) return l.replaceAll("^(.*?),?\\s+(\\d{2})(,.*)?$", "$1 $2");
+            if (i > 0 && AGE.matcher(l).matches() && NAME.matcher(lines.get(i - 1)).matches())
+                return lines.get(i - 1).replaceAll(",$", "") + " " + l.replaceAll("\\D", "");
+        }
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < lines.size(); i++) b.append(lines.get(i)).append('|');
         return b.toString();

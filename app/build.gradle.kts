@@ -10,8 +10,8 @@ android {
         applicationId = "com.vale.filtrotinder"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "5.0"
+        versionCode = 6
+        versionName = "6.0"
     }
 
     // Chiave fissa: ogni nuova versione si installa sopra la vecchia senza perdere i dati.
