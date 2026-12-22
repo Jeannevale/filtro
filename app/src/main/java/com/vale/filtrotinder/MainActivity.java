@@ -102,6 +102,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void setKeywords(String json) { Store.put(MainActivity.this, Store.KEYWORDS, json); }
 
+        @JavascriptInterface public String getSetting(String k, String def) { return Store.setting(MainActivity.this, k, def); }
+
+        @JavascriptInterface public void setSetting(String k, String v) { Store.setSetting(MainActivity.this, k, v); }
+
+        @JavascriptInterface public void testSound() { runOnUiThread(() -> Sound.play(MainActivity.this)); }
+
         @JavascriptInterface public String getDump() { return Store.get(MainActivity.this, Store.DUMP); }
 
         @JavascriptInterface public String getStats() { return Store.get(MainActivity.this, Store.STATS); }

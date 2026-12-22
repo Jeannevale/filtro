@@ -59,6 +59,13 @@
   .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);opacity:0;
     background:#2a2226;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;transition:.25s;pointer-events:none}
   .toast.show{opacity:1;transform:translateX(-50%)}
+  .sw{position:relative;width:50px;height:30px;flex:none}
+  .sw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;z-index:1;cursor:pointer}
+  .sw i{position:absolute;inset:0;border-radius:99px;background:#d9cfca;transition:.2s}
+  .sw i::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:.2s}
+  .sw input:checked+i{background:var(--rose)} .sw input:checked+i::after{transform:translateX(20px)}
+  .sw input:focus-visible+i{outline:2px solid #f5b6c3;outline-offset:2px}
+  .sw input:disabled+i{opacity:.5}
   footer{text-align:center;color:#b5aaa6;font-size:12px;margin-top:22px}
 </style>
 </head>
@@ -94,6 +101,16 @@
   </section>
 
   <section class="card">
+    <h2>Impostazioni</h2>
+    <div class="row">
+      <label for="swSound" style="flex:1;font-weight:600">Suono quando ti chiedo del like</label>
+      <button class="btn small" id="btnSound">Prova</button>
+      <span class="sw"><input type="checkbox" role="switch" id="swSound"><i></i></span>
+    </div>
+    <p class="hint" id="soundHint">È il suono di notifica del telefono: in modalità silenziosa non si sente.</p>
+  </section>
+
+  <section class="card">
     <h2>Parole chiave</h2>
     <div id="cats"></div>
     <div class="add" style="margin-top:12px">
@@ -123,6 +140,7 @@ const A = window.Android || {               // anteprima nel browser senza l'app
   serviceOn:()=>false, tinderInstalled:()=>true, nativeVersion:()=>0,
   openAccessibility(){}, openAppInfo(){}, start:()=> "Anteprima: apri dall'app",
   getKeywords:()=>localStorage.kw||"", setKeywords(j){localStorage.kw=j},
+  getSetting:(k,d)=>localStorage['set_'+k]??d, setSetting(k,v){localStorage['set_'+k]=v}, testSound(){},
   getDump:()=> "", getStats:()=> "", copy(t){navigator.clipboard&&navigator.clipboard.writeText(t)}, openUrl(u){location.href=u}
 };
 const $ = id => document.getElementById(id);
@@ -172,6 +190,14 @@ window.onAppResume = refresh;
 $('btnAcc').onclick = () => A.openAccessibility();
 $('lnkInfo').onclick = e => { e.preventDefault(); A.openAppInfo(); };
 $('btnGo').onclick = () => { const err = A.start(); if(err) toast(err); };
+if(A.getSetting){
+  $('swSound').checked = A.getSetting('askSound','1')==='1';
+  $('swSound').onchange = e => { A.setSetting('askSound', e.target.checked?'1':'0'); if(e.target.checked) A.testSound(); };
+  $('btnSound').onclick = () => A.testSound();
+}else{                                       // app più vecchia della v8
+  $('swSound').disabled = $('btnSound').disabled = true;
+  $('soundHint').textContent = "Per il suono installa l'ultima versione dell'app.";
+}
 $('btnCat').onclick = () => { const n=$('newCat').value.trim(); if(!n) return; if(!kw[n]) kw[n]=[]; $('newCat').value=''; save(); renderCats(); };
 $('lnkReset').onclick = e => { e.preventDefault(); if(confirm('Tornare alle parole di partenza?')){ kw = JSON.parse(JSON.stringify(rules.defaultKeywords||{})); save(); renderCats(); } };
 $('btnCopy').onclick = () => { const d=A.getDump(); if(!d){ toast('Nessuna diagnosi: premi 🔍 su Tinder'); return; } A.copy(d); };

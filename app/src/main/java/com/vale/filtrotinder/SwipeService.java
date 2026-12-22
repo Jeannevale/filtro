@@ -258,6 +258,7 @@ public class SwipeService extends AccessibilityService {
         say(msg);
         setDecisionVisible(true);
         buzz();
+        if ("1".equals(Store.setting(this, "askSound", "1"))) Sound.play(this);
     }
 
     private void decide(boolean like) {
