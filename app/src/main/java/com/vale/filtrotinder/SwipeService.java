@@ -56,7 +56,10 @@ public class SwipeService extends AccessibilityService {
     private LinearLayout panel;
     private WindowManager.LayoutParams panelLp;
     private boolean dragging, infoInProfile;
-    private int cancels;
+    private int cancels, recoveries, errors, blanks, gen;
+    private long dueAt;                 // quando è previsto il prossimo passo: se passa da troppo, si riparte
+    private String stuckSig = "";
+    private final java.util.ArrayDeque<String> events = new java.util.ArrayDeque<>();
     private TextView status;
     private Button bLike, bNo, bPause;
 
@@ -113,6 +116,9 @@ public class SwipeService extends AccessibilityService {
         sessionMax = nextStop();
         nextBreakAt = nextBreakGap();
         say("Apro Tinder…  ·  " + keywords.size() + " parole chiave");
+        cancels = recoveries = errors = blanks = 0;
+        log("avvio");
+        startWatchdog();
         saveStats("in corso");
 
         openTinder();
@@ -140,11 +146,82 @@ public class SwipeService extends AccessibilityService {
         setDecisionVisible(false);
         sessionMax = nextStop();
         say("Riprendo…  ·  " + counts());
+        cancels = recoveries = errors = blanks = 0;
+        log("ripresa");
+        startWatchdog();
         saveStats("in corso");
         later(this::step, between(1500, 3500));
     }
 
+    /** Se un passo previsto non arriva (es. Android non conferma lo swipe), fa ripartire il giro. */
+    private void startWatchdog() {
+        dueAt = android.os.SystemClock.uptimeMillis() + 10000;
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!running) return;
+                if (!awaiting && android.os.SystemClock.uptimeMillis() > dueAt + 6000) {
+                    log("passo mai arrivato, riparto");
+                    h.removeCallbacksAndMessages(null);
+                    gen++;
+                    dragging = false;
+                    forget();
+                    later(SwipeService.this::step, 300);
+                }
+                h.postDelayed(this, 2000);
+            }
+        }, 2000);
+    }
+
+    /** Dimentica la persona corrente: al prossimo passo si rilegge tutto da capo. */
+    private void forget() {
+        lastSig = pendingSig = "";
+        stableTries = sameSig = 0;
+        decided = retrying = rechecked = profileOpen = false;
+    }
+
+    /** Bloccato: chiude l'eventuale finestra di Tinder e ricomincia; si ferma solo dopo 3 tentativi inutili. */
+    private void recover(String why) {
+        log("bloccato: " + why);
+        saveDump();
+        if (++recoveries > 3) {
+            recoveries = 0;
+            buzz();
+            if ("1".equals(Store.setting(this, "askSound", "1"))) Sound.play(this);
+            stopRun(why + ". Guarda cosa c'è sullo schermo, poi ▶");
+            return;
+        }
+        say("Provo a sbloccarmi (" + recoveries + "/3)…");
+        stuckSig = lastSig;
+        forget();
+        AccessibilityNodeInfo root = tinderRoot();
+        AccessibilityNodeInfo close = root == null ? null : findClose(root, 0);
+        if (close != null) { log("chiudo la finestra"); click(close); }
+        else if (root != null) { log("premo Indietro"); performGlobalAction(GLOBAL_ACTION_BACK); }
+        later(this::step, between(900, 1400));
+    }
+
+    /** Solo pulsanti che rifiutano o chiudono, a nome esatto: mai acquisti o conferme. */
+    private AccessibilityNodeInfo findClose(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 60) return null;
+        String d = n.getContentDescription() == null ? "" : n.getContentDescription().toString().toLowerCase(Locale.ROOT).trim();
+        String t = n.getText() == null ? "" : n.getText().toString().toLowerCase(Locale.ROOT).trim();
+        if (n.isVisibleToUser() && (equalsAny(d, rules.closeNames) || equalsAny(t, rules.closeNames))) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo f = findClose(n.getChild(i), depth + 1);
+            if (f != null) return f;
+        }
+        return null;
+    }
+
+    /** Registro degli ultimi eventi, senza nomi né bio: finisce in testa alla diagnosi. */
+    private void log(String s) {
+        if (events.size() >= 40) events.removeFirst();
+        events.addLast(new java.text.SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new java.util.Date()) + " " + s);
+    }
+
     private void stopRun(String why) {
+        gen++;
+        log("fermo: " + why);
         running = false;
         awaiting = false;
         if (h != null) h.removeCallbacksAndMessages(null);
@@ -165,30 +242,34 @@ public class SwipeService extends AccessibilityService {
         if (root == null) {
             waits++;
             if (waits == 2) saveDump();
-            if (waits == 3) {
+            if (waits == 3 || waits == 9) {
+                log("Tinder non davanti, lo riapro");
                 say("Tinder non è davanti: lo riapro…");
                 openTinder();
-            } else if (waits > 8) {
+            } else if (waits > 15) {
                 stopRun("non vedo Tinder: aprilo e premi ▶");
                 return;
             } else say("Aspetto Tinder sulla pagina degli swipe…");
-            later(this::step, between(2500, 4500));
+            later(this::step, between(900, 1400));
             return;
         }
         waits = 0;
 
         List<String> lines = texts(root);
-        String all = String.join("\n", lines).toLowerCase(Locale.ROOT);
-        if (containsAny(all, rules.stopWords)) {
+        boolean stop = false;
+        for (String l : lines) if (l.length() <= 45 && containsAny(l.toLowerCase(Locale.ROOT), rules.stopWords)) stop = true;
+        if (stop) {
             buzz();
             stopRun("match o like finiti: guarda tu");
             return;
         }
         if (lines.isEmpty()) {
-            say("Non leggo nessun testo: premi 🔍 e manda la diagnosi");
-            later(this::step, between(4000, 7000));
+            if (++blanks >= 4) { blanks = 0; recover("non leggo nessun testo"); return; }
+            say("Aspetto che Tinder carichi…");
+            later(this::step, between(900, 1400));
             return;
         }
+        blanks = 0;
 
         String sig = signature(lines);
         // Agisce solo quando due letture di fila mostrano la stessa persona (animazione finita).
@@ -201,6 +282,17 @@ public class SwipeService extends AccessibilityService {
         pendingSig = "";
         stableTries = 0;
         person = personOf(lines);
+        if (person == null) {            // nessuna persona: forse una finestra di Tinder davanti alle carte
+            AccessibilityNodeInfo close = findClose(root, 0);
+            if (close != null && recoveries < 3) {
+                recoveries++;
+                stuckSig = sig;
+                log("finestra di Tinder, la chiudo");
+                click(close);
+                later(this::step, between(600, 900));
+                return;
+            }
+        }
         if (sig.equals(lastSig)) {
             if (!rechecked) {            // forse l'animazione non è finita: ricontrolla prima di agire
                 rechecked = true;
@@ -209,11 +301,11 @@ public class SwipeService extends AccessibilityService {
             }
             rechecked = false;
             if (++sameSig >= 3) {
-                saveDump();
-                stopRun("lo swipe non sembra funzionare (premi 🔍)");
+                recover("il profilo non cambia");
                 return;
             }
         } else {
+            if (!sig.equals(stuckSig)) recoveries = 0;
             sameSig = 0;
             lastSig = sig;
             decided = false;
@@ -326,7 +418,7 @@ public class SwipeService extends AccessibilityService {
             return;
         }
         mismatches = 0;
-        AccessibilityNodeInfo btn = root == null ? null
+        AccessibilityNodeInfo btn = root == null || retrying ? null
                 : findButton(root, right, getResources().getDisplayMetrics().heightPixels, 0);
         if (btn != null) {
             click(btn);
@@ -337,6 +429,7 @@ public class SwipeService extends AccessibilityService {
     }
 
     private void done(boolean right) {
+        errors = 0;
         decided = true;
         lastRight = right;
         if (!retrying) { if (right) liked++; else left++; }
@@ -433,15 +526,20 @@ public class SwipeService extends AccessibilityService {
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, between(rules.swipeMsMin, rules.swipeMsMax)))
                 .build();
+        final int g0 = gen;
+        dueAt = android.os.SystemClock.uptimeMillis() + 1000;
         boolean ok = dispatchGesture(g, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription d) { cancels = 0; done(right); }
+            @Override public void onCompleted(GestureDescription d) { if (g0 != gen) return; cancels = 0; done(right); }
             @Override public void onCancelled(GestureDescription d) {
                 // Di solito è Vale che sta toccando lo schermo: aspetta e riprende.
-                if (++cancels >= 4) { cancels = 0; stopRun("swipe interrotto più volte"); }
-                else if (running) { lastSig = ""; decided = retrying = false; later(SwipeService.this::step, between(1500, 2200)); }
+                if (g0 != gen || !running) return;
+                log("swipe interrotto");
+                if (++cancels >= 10) { cancels = 0; recover("swipe interrotto più volte"); return; }
+                forget();
+                later(SwipeService.this::step, between(1000, 1500));
             }
         }, null);
-        if (!ok) stopRun("non riesco a fare lo swipe");
+        if (!ok) recover("Android rifiuta lo swipe");
     }
 
     private void click(AccessibilityNodeInfo n) {
@@ -621,6 +719,7 @@ public class SwipeService extends AccessibilityService {
         AccessibilityNodeInfo root = tinderRoot();
         if (root == null) root = getRootInActiveWindow();
         StringBuilder b = new StringBuilder();
+        b.append("app v").append(Store.NATIVE_VERSION).append(", ultimi eventi:\n").append(String.join("\n", events)).append('\n');
         b.append("stato: ").append(status == null ? "" : status.getText()).append('\n');
         if (root == null) b.append("Nessuna finestra leggibile.");
         else {
@@ -804,12 +903,21 @@ public class SwipeService extends AccessibilityService {
 
     /** Ogni passo è protetto: un errore ferma il giro e lo mostra, senza far chiudere l'app. */
     private void later(Runnable r, long ms) {
+        dueAt = android.os.SystemClock.uptimeMillis() + ms;
         h.postDelayed(() -> {
             if (dragging) { later(r, 300); return; }     // fermo mentre Vale sposta la barra
             try { r.run(); }
             catch (Throwable t) {
-                Store.put(this, Store.DUMP, "ERRORE: " + android.util.Log.getStackTraceString(t));
-                stopRun("errore (" + t.getClass().getSimpleName() + "): manda la diagnosi a Claude");
+                log("errore: " + android.util.Log.getStackTraceString(t));
+                if (++errors >= 4 || !running) {
+                    Store.put(this, Store.DUMP, String.join("\n", events));
+                    stopRun("errore (" + t.getClass().getSimpleName() + "): manda la diagnosi a Claude");
+                } else {
+                    awaiting = false;
+                    setDecisionVisible(false);
+                    forget();
+                    later(this::step, 1000);
+                }
             }
         }, ms);
     }

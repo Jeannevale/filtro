@@ -1,6 +1,6 @@
 {
-  "version": 9,
-  "minNativeVersion": 10,
+  "version": 10,
+  "minNativeVersion": 11,
   "apkUrl": "https://github.com/Jeannevale/filtro/releases/latest/download/FiltroTinder.apk",
 
   "defaultKeywords": {
@@ -18,6 +18,7 @@
   "likeNames": ["like", "gefällt mir", "mi piace"],
   "nopeIds": ["gamepad_pass_button", "gamepad_nope_button", "pass_button", "nope_button"],
   "likeIds": ["gamepad_like_button", "like_button"],
+  "closeNames": ["no thanks", "no, thanks", "not now", "maybe later", "close", "dismiss", "nein danke", "nein, danke", "nicht jetzt", "vielleicht später", "später", "schließen", "no grazie", "no, grazie", "non ora", "forse più tardi", "più tardi", "chiudi"],
   "jobLabels": ["lavoro", "professione", "occupazione", "job", "job title", "beruf", "arbeit", "work"],
   "jobLineRegex": "(?i)(\\blavora\\b|\\bpresso\\b|\\barbeitet\\b|\\bbei\\b|\\bworks?\\b|\\bat\\b|@)",
   "jobLineMaxLen": 60,

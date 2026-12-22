@@ -30,6 +30,8 @@ final class Rules {
     String[] likeNames = {"like", "gefällt mir", "mi piace"};
     String[] nopeIds = {"gamepad_pass_button", "gamepad_nope_button", "pass_button", "nope_button"};
     String[] likeIds = {"gamepad_like_button", "like_button"};
+    String[] closeNames = {"no thanks", "no, thanks", "not now", "maybe later", "close", "dismiss", "nein danke", "nein, danke",
+            "nicht jetzt", "vielleicht später", "später", "schließen", "no grazie", "no, grazie", "non ora", "forse più tardi", "più tardi", "chiudi"};
     boolean askIfNoJob = true;
 
     long stepMin = 2200, stepMax = 8700;
@@ -79,6 +81,7 @@ final class Rules {
         likeNames = arr(o, "likeNames", likeNames);
         nopeIds = arr(o, "nopeIds", nopeIds);
         likeIds = arr(o, "likeIds", likeIds);
+        closeNames = arr(o, "closeNames", closeNames);
         jobLabels = arr(o, "jobLabels", jobLabels);
         if (o.has("jobLineRegex")) jobLine = Pattern.compile(o.getString("jobLineRegex"));
         jobLineMaxLen = o.optInt("jobLineMaxLen", jobLineMaxLen);
