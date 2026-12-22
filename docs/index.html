@@ -48,7 +48,7 @@
   .chip{display:inline-flex;align-items:center;gap:4px;background:var(--chip);border-radius:99px;
     padding:5px 6px 5px 11px;font-size:14px}
   .chip button{background:none;color:var(--soft);width:22px;height:22px;border-radius:50%;font-size:15px;line-height:1}
-  .add{display:flex;gap:6px}
+  .add{display:flex;gap:6px} [hidden]{display:none!important}
   .add input{flex:1;min-width:0;border:1px solid var(--line);border-radius:12px;padding:9px 12px;font:inherit;background:#fff}
   .add input:focus{outline:2px solid #f5b6c3;border-color:transparent}
   .del-cat{color:#b54;background:none;font-size:13px;padding:4px 0;margin-top:2px}
@@ -108,6 +108,15 @@
       <span class="sw"><input type="checkbox" role="switch" id="swSound"><i></i></span>
     </div>
     <p class="hint" id="soundHint">È il suono di notifica del telefono: in modalità silenziosa non si sente.</p>
+    <div class="row" style="border-top:1px solid var(--line);margin-top:14px;padding-top:14px">
+      <label for="swStop" style="flex:1;font-weight:600">Fermati dopo un numero di profili</label>
+      <span class="sw"><input type="checkbox" role="switch" id="swStop"><i></i></span>
+    </div>
+    <div class="row add" id="stopRow" style="margin-top:10px" hidden>
+      <label for="stopN" style="flex:1">Quanti profili</label>
+      <input id="stopN" type="number" inputmode="numeric" min="1" max="9999" style="flex:none;width:96px;text-align:center">
+    </div>
+    <p class="hint" id="stopHint"></p>
   </section>
 
   <section class="card">
@@ -194,8 +203,16 @@ if(A.getSetting){
   $('swSound').checked = A.getSetting('askSound','1')==='1';
   $('swSound').onchange = e => { A.setSetting('askSound', e.target.checked?'1':'0'); if(e.target.checked) A.testSound(); };
   $('btnSound').onclick = () => A.testSound();
+  const showStop = () => {
+    const n = +A.getSetting('stopAfter','0')||0;
+    $('swStop').checked = n>0; $('stopRow').hidden = !n; if(n) $('stopN').value = n;
+    $('stopHint').textContent = n ? `Si ferma dopo ${n} profili; ▶ sulla barra per continuare.` : 'Va avanti senza limite, finché premi ⏸ o Tinder finisce i like.';
+  };
+  $('swStop').onchange = e => { A.setSetting('stopAfter', e.target.checked ? A.getSetting('stopLast','50') : '0'); showStop(); };
+  $('stopN').onchange = e => { const n = Math.min(9999, Math.max(1, Math.round(+e.target.value)||50)); A.setSetting('stopAfter', String(n)); A.setSetting('stopLast', String(n)); showStop(); };
+  showStop();
 }else{                                       // app più vecchia della v8
-  $('swSound').disabled = $('btnSound').disabled = true;
+  $('swStop').disabled = $('swSound').disabled = $('btnSound').disabled = true;
   $('soundHint').textContent = "Per il suono installa l'ultima versione dell'app.";
 }
 $('btnCat').onclick = () => { const n=$('newCat').value.trim(); if(!n) return; if(!kw[n]) kw[n]=[]; $('newCat').value=''; save(); renderCats(); };

@@ -1,6 +1,6 @@
 {
-  "version": 6,
-  "minNativeVersion": 8,
+  "version": 7,
+  "minNativeVersion": 9,
   "apkUrl": "https://github.com/Jeannevale/filtro/releases/latest/download/FiltroTinder.apk",
 
   "defaultKeywords": {

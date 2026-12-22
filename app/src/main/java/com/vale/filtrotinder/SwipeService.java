@@ -57,8 +57,8 @@ public class SwipeService extends AccessibilityService {
     private Button bLike, bNo, bPause;
 
     private boolean running, awaiting, profileOpen, decided, lastRight, retrying, rechecked;
-    private int seen, liked, left, sessionMax, nextBreakAt, sameSig, waits;
-    private String lastSig = "";
+    private int seen, liked, left, sessionMax, nextBreakAt, sameSig, waits, stableTries, mismatches;
+    private String lastSig = "", pendingSig = "", person = null;
 
     // ------------------------------------------------------------------ ciclo di vita
 
@@ -104,7 +104,9 @@ public class SwipeService extends AccessibilityService {
         seen = liked = left = sameSig = waits = 0;
         lastSig = "";
         decided = retrying = rechecked = false;
-        sessionMax = rules.sessionMin + rnd.nextInt(Math.max(1, rules.sessionMax - rules.sessionMin + 1));
+        pendingSig = "";
+        stableTries = mismatches = 0;
+        sessionMax = nextStop();
         nextBreakAt = nextBreakGap();
         say("Apro Tinder…  ·  " + keywords.size() + " parole chiave");
         saveStats("in corso");
@@ -128,9 +130,11 @@ public class SwipeService extends AccessibilityService {
         sameSig = waits = 0;
         lastSig = "";
         decided = retrying = rechecked = false;
+        pendingSig = "";
+        stableTries = mismatches = 0;
         bPause.setText("⏸");
         setDecisionVisible(false);
-        if (seen >= sessionMax) sessionMax = seen + rules.sessionMin;
+        sessionMax = nextStop();
         say("Riprendo…  ·  " + counts());
         saveStats("in corso");
         later(this::step, between(1500, 3500));
@@ -183,6 +187,16 @@ public class SwipeService extends AccessibilityService {
         }
 
         String sig = signature(lines);
+        // Agisce solo quando due letture di fila mostrano la stessa persona (animazione finita).
+        if (!sig.equals(pendingSig) && stableTries < 4) {
+            pendingSig = sig;
+            stableTries++;
+            later(this::step, between(250, 400));
+            return;
+        }
+        pendingSig = "";
+        stableTries = 0;
+        person = personOf(lines);
         if (sig.equals(lastSig)) {
             if (!rechecked) {            // forse l'animazione non è finita: ricontrolla prima di agire
                 rechecked = true;
@@ -228,7 +242,13 @@ public class SwipeService extends AccessibilityService {
         if (!running) return;
         AccessibilityNodeInfo root = tinderRoot();
         LinkedHashSet<String> merged = new LinkedHashSet<>(cardLines);
-        if (root != null) merged.addAll(texts(root));
+        String opened = null;
+        if (root != null) {
+            List<String> now = texts(root);
+            opened = personOf(now);
+            merged.addAll(now);
+        }
+        boolean doubt = person != null && opened != null && !person.equalsIgnoreCase(opened);
         List<String> lines = new ArrayList<>(merged);
 
         String hitLine = null, hitWord = null;
@@ -239,15 +259,16 @@ public class SwipeService extends AccessibilityService {
             }
         }
         String job = guessJob(lines);
-        String name = lines.isEmpty() ? "" : lines.get(0);
+        String name = person != null ? person : lines.isEmpty() ? "" : lines.get(0);
+        String who = doubt ? "⚠ Leggo sia " + person + " sia " + opened + ", controlla.\n"
+                : person != null ? person + "\n" : "";
 
         if (hitLine != null) {
-            ask("❤ «" + hitWord + "»: " + shorten(hitLine) + "\nMetto like?");
+            ask(who + "❤ «" + hitWord + "»: " + shorten(hitLine) + "\nMetto like?");
         } else if (job == null && rules.askIfNoJob) {
             ask("Lavoro non trovato (" + shorten(name) + "). Like o no?");
         } else {
             say("Lavoro: " + (job == null ? "—" : shorten(job)) + " → sinistra");
-            left++;
             closeThenSwipe(false);
         }
     }
@@ -265,7 +286,6 @@ public class SwipeService extends AccessibilityService {
         if (!running || !awaiting) return;
         awaiting = false;
         setDecisionVisible(false);
-        if (like) liked++; else left++;
         say(like ? "Like ❤" : "Sinistra");
         later(() -> closeThenSwipe(like), 0);
     }
@@ -284,6 +304,18 @@ public class SwipeService extends AccessibilityService {
             return;
         }
         AccessibilityNodeInfo root = tinderRoot();
+        // Ultimo controllo: davanti c'è ancora la persona analizzata? Se no, niente like né scarto.
+        String front = root == null ? null : personOf(texts(root));
+        if (person != null && front != null && !person.equalsIgnoreCase(front) && (right || mismatches < 2)) {
+            mismatches++;
+            saveDump();
+            lastSig = "";
+            decided = retrying = false;
+            say("Davanti c'è " + front + ", non " + person + ": rileggo");
+            later(this::step, between(400, 700));
+            return;
+        }
+        mismatches = 0;
         AccessibilityNodeInfo btn = root == null ? null
                 : findButton(root, right, getResources().getDisplayMetrics().heightPixels, 0);
         if (btn != null) {
@@ -297,6 +329,7 @@ public class SwipeService extends AccessibilityService {
     private void done(boolean right) {
         decided = true;
         lastRight = right;
+        if (!retrying) { if (right) liked++; else left++; }
         afterSwipe();
     }
 
@@ -313,8 +346,8 @@ public class SwipeService extends AccessibilityService {
         String[] ids = right ? rules.likeIds : rules.nopeIds;
         if (n.isVisibleToUser() && r.centerY() > screenH * 0.55
                 && (equalsAny(d, names) || equalsAny(t, names) || equalsAny(id, ids))) return n;
-        for (int i = 0; i < n.getChildCount(); i++) {
-            AccessibilityNodeInfo f = findButton(n.getChild(i), right, screenH, depth + 1);
+        for (AccessibilityNodeInfo c : front(n)) {
+            AccessibilityNodeInfo f = findButton(c, right, screenH, depth + 1);
             if (f != null) return f;
         }
         return null;
@@ -334,7 +367,7 @@ public class SwipeService extends AccessibilityService {
         seen++;
         saveStats("in corso");
         if (seen >= sessionMax) {
-            stopRun("sessione finita (" + seen + " profili), riprendi più tardi");
+            stopRun("raggiunto il limite che hai scelto, ▶ per continuare");
             return;
         }
         long wait = between(rules.stepMin, rules.stepMax);
@@ -347,6 +380,13 @@ public class SwipeService extends AccessibilityService {
             say(counts());
         }
         later(this::step, wait);
+    }
+
+    /** Limite scelto da Vale nelle impostazioni; 0 = nessun limite. */
+    private int nextStop() {
+        int limit = 0;
+        try { limit = Integer.parseInt(Store.setting(this, "stopAfter", "0").trim()); } catch (Exception ignored) { }
+        return limit > 0 ? seen + limit : Integer.MAX_VALUE;
     }
 
     private int nextBreakGap() {
@@ -422,11 +462,61 @@ public class SwipeService extends AccessibilityService {
         return new ArrayList<>(out);
     }
 
+    /**
+     * Figli di un nodo senza le carte coperte: Tinder tiene già pronta la persona successiva
+     * sotto quella visibile. Tra pannelli sovrapposti che mostrano una persona resta solo quello davanti.
+     */
+    private static List<AccessibilityNodeInfo> front(AccessibilityNodeInfo n) {
+        DisplayMetrics dm = android.content.res.Resources.getSystem().getDisplayMetrics();
+        List<AccessibilityNodeInfo> kids = new ArrayList<>();
+        List<AccessibilityNodeInfo> big = new ArrayList<>();
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c == null) continue;
+            Rect r = new Rect();
+            c.getBoundsInScreen(r);
+            if (!r.isEmpty() && (r.right <= 0 || r.left >= dm.widthPixels)) continue;   // carta già volata via
+            kids.add(c);
+            if (r.width() > dm.widthPixels * 0.5 && r.height() > dm.heightPixels * 0.3) big.add(c);
+        }
+        if (big.size() < 2) return kids;
+        AccessibilityNodeInfo top = null;
+        List<AccessibilityNodeInfo> people = new ArrayList<>();
+        for (AccessibilityNodeInfo c : big) {
+            LinkedHashSet<String> t = new LinkedHashSet<>();
+            collectAll(c, t, 0);
+            if (personOf(new ArrayList<>(t)) == null) continue;
+            people.add(c);
+            if (top == null || c.getDrawingOrder() >= top.getDrawingOrder()) top = c;
+        }
+        if (people.size() < 2) return kids;
+        Rect tr = new Rect();
+        top.getBoundsInScreen(tr);
+        for (AccessibilityNodeInfo c : people) {
+            Rect r = new Rect(), x = new Rect();
+            c.getBoundsInScreen(r);
+            if (c != top && x.setIntersect(r, tr)
+                    && (long) x.width() * x.height() * 2 > (long) r.width() * r.height()) removeSame(kids, c);
+        }
+        return kids;
+    }
+
+    private static void removeSame(List<AccessibilityNodeInfo> l, AccessibilityNodeInfo c) {
+        for (int i = 0; i < l.size(); i++) if (l.get(i) == c) { l.remove(i); return; }
+    }
+
+    private static void collectAll(AccessibilityNodeInfo n, Set<String> out, int depth) {
+        if (n == null || depth > 60) return;
+        if (n.getText() != null) add(out, n.getText().toString());
+        if (n.getContentDescription() != null) add(out, n.getContentDescription().toString());
+        for (int i = 0; i < n.getChildCount(); i++) collectAll(n.getChild(i), out, depth + 1);
+    }
+
     private static void collect(AccessibilityNodeInfo n, Set<String> out, int depth) {
         if (n == null || depth > 60) return;
         if (n.getText() != null) add(out, n.getText().toString());
         if (n.getContentDescription() != null) add(out, n.getContentDescription().toString());
-        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out, depth + 1);
+        for (AccessibilityNodeInfo c : front(n)) collect(c, out, depth + 1);
     }
 
     private static void add(Set<String> out, String s) {
@@ -443,8 +533,8 @@ public class SwipeService extends AccessibilityService {
         // Esclude barra in alto e barra in basso (dove c'è il TUO profilo).
         boolean mid = r.centerY() > screenH * 0.15 && r.centerY() < screenH * 0.88;
         if (mid && (containsAny(id, rules.infoIdHints) || containsAny(d, rules.infoHints))) return n;
-        for (int i = 0; i < n.getChildCount(); i++) {
-            AccessibilityNodeInfo f = findInfo(n.getChild(i), screenH, depth + 1);
+        for (AccessibilityNodeInfo c : front(n)) {
+            AccessibilityNodeInfo f = findInfo(c, screenH, depth + 1);
             if (f != null) return f;
         }
         return null;
@@ -479,6 +569,14 @@ public class SwipeService extends AccessibilityService {
     }
 
     private static String signature(List<String> lines) {
+        String p = personOf(lines);
+        if (p != null) return p;
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) b.append(lines.get(i)).append('|');
+        return b.toString();
+    }
+
+    private static String personOf(List<String> lines) {
         // Nome + età identificano la persona, qualunque foto sia mostrata.
         for (int i = 0; i < lines.size(); i++) {
             String l = lines.get(i);
@@ -486,9 +584,7 @@ public class SwipeService extends AccessibilityService {
             if (i > 0 && AGE.matcher(l).matches() && NAME.matcher(lines.get(i - 1)).matches())
                 return lines.get(i - 1).replaceAll(",$", "") + " " + l.replaceAll("\\D", "");
         }
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < lines.size(); i++) b.append(lines.get(i)).append('|');
-        return b.toString();
+        return null;
     }
 
     /** Diagnosi: elenca cosa vede il servizio, per tarare rules.json su Tinder vero. */
@@ -523,7 +619,7 @@ public class SwipeService extends AccessibilityService {
                 .append(n.getText() != null ? " t=\"" + n.getText() + "\"" : "")
                 .append(n.getContentDescription() != null ? " d=\"" + n.getContentDescription() + "\"" : "")
                 .append(n.isClickable() ? " [click]" : "")
-                .append(' ').append(r.toShortString()).append('\n');
+                .append(" z").append(n.getDrawingOrder()).append(' ').append(r.toShortString()).append('\n');
         for (int i = 0; i < n.getChildCount(); i++) dumpNode(n.getChild(i), b, depth + 1);
     }
 
