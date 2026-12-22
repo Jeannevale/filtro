@@ -14,6 +14,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
@@ -53,6 +54,9 @@ public class SwipeService extends AccessibilityService {
     private Handler h;
     private WindowManager wm;
     private LinearLayout panel;
+    private WindowManager.LayoutParams panelLp;
+    private boolean dragging, infoInProfile;
+    private int cancels;
     private TextView status;
     private Button bLike, bNo, bPause;
 
@@ -246,6 +250,7 @@ public class SwipeService extends AccessibilityService {
         if (root != null) {
             List<String> now = texts(root);
             opened = personOf(now);
+            infoInProfile = findInfo(root, getResources().getDisplayMetrics().heightPixels, 0) != null;
             merged.addAll(now);
         }
         boolean doubt = person != null && opened != null && !person.equalsIgnoreCase(opened);
@@ -297,6 +302,11 @@ public class SwipeService extends AccessibilityService {
     /** Prima richiude sempre il profilo (torna la foto principale), poi scarta o mette like. */
     private void act(boolean right) {
         if (!running) return;
+        if (profileOpen && !infoInProfile) {
+            // Se nel frattempo Vale ha già richiuso il profilo, "Indietro" farebbe uscire da Tinder.
+            AccessibilityNodeInfo r = tinderRoot();
+            if (r != null && findInfo(r, getResources().getDisplayMetrics().heightPixels, 0) != null) profileOpen = false;
+        }
         if (profileOpen) {
             profileOpen = false;
             performGlobalAction(GLOBAL_ACTION_BACK);
@@ -408,6 +418,10 @@ public class SwipeService extends AccessibilityService {
         // Corsa lunga (almeno mezzo schermo): se è corta Tinder riporta la carta al centro.
         float sx = right ? w * frac(0.18, 0.36) : w * frac(0.64, 0.82);
         float sy = hgt * frac(0.42, 0.62);
+        // Il gesto non deve mai partire sopra la nostra barra, ovunque sia stata trascinata.
+        Rect bar = panelRect();
+        if (bar != null && sy > bar.top - hgt * 0.03f && sy < bar.bottom + hgt * 0.03f)
+            sy = bar.top > hgt * 0.42f ? bar.top - hgt * 0.06f : bar.bottom + hgt * 0.06f;
         float ex = right ? w * frac(0.90, 0.98) : w * frac(0.02, 0.10);
         float ey = clamp(sy + hgt * frac(-0.14, 0.14), hgt * 0.2f, hgt * 0.85f);
         float cx = clamp((sx + ex) / 2 + w * frac(-0.08, 0.08), 1, w - 1);
@@ -420,8 +434,12 @@ public class SwipeService extends AccessibilityService {
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, between(rules.swipeMsMin, rules.swipeMsMax)))
                 .build();
         boolean ok = dispatchGesture(g, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription d) { done(right); }
-            @Override public void onCancelled(GestureDescription d) { stopRun("swipe annullato dal sistema"); }
+            @Override public void onCompleted(GestureDescription d) { cancels = 0; done(right); }
+            @Override public void onCancelled(GestureDescription d) {
+                // Di solito è Vale che sta toccando lo schermo: aspetta e riprende.
+                if (++cancels >= 4) { cancels = 0; stopRun("swipe interrotto più volte"); }
+                else if (running) { lastSig = ""; decided = retrying = false; later(SwipeService.this::step, between(1500, 2200)); }
+            }
         }, null);
         if (!ok) stopRun("non riesco a fare lo swipe");
     }
@@ -432,6 +450,12 @@ public class SwipeService extends AccessibilityService {
         if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
         Rect r = new Rect();
         n.getBoundsInScreen(r);
+        Rect bar = panelRect();
+        if (bar != null && bar.contains(r.centerX(), r.centerY())) {   // la barra copre il pulsante: si sposta in alto
+            panelLp.y = dp(30);
+            wm.updateViewLayout(panel, panelLp);
+            return;
+        }
         Path p = new Path();
         p.moveTo(Math.max(1, r.exactCenterX() + frac(-6, 6)), Math.max(1, r.exactCenterY() + frac(-6, 6)));
         dispatchGesture(new GestureDescription.Builder()
@@ -645,6 +669,16 @@ public class SwipeService extends AccessibilityService {
         bg.setCornerRadius(dp(18));
         panel.setBackground(bg);
 
+        View grip = new View(this);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.argb(150, 255, 255, 255));
+        gd.setCornerRadius(dp(3));
+        grip.setBackground(gd);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(44), dp(5));
+        glp.gravity = Gravity.CENTER_HORIZONTAL;
+        glp.setMargins(0, dp(2), 0, dp(8));
+        panel.addView(grip, glp);
+
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
         status.setTextSize(14);
@@ -679,12 +713,53 @@ public class SwipeService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP;
-        lp.y = dp(30);
+        int y = dp(30);
+        try { y = Integer.parseInt(Store.setting(this, "barY", "" + y)); } catch (Exception ignored) { }
+        lp.y = Math.max(0, Math.min(y, getResources().getDisplayMetrics().heightPixels - dp(130)));
+        panelLp = lp;
+        dragging = false;
+        panel.setOnTouchListener(new DragBar());
         lp.horizontalMargin = 0.03f;
         wm.addView(panel, lp);
     }
 
+    /** Trascina la barra in su e in giù (i pulsanti restano cliccabili); la posizione viene ricordata. */
+    private class DragBar implements View.OnTouchListener {
+        private float downY;
+        private int startY;
+
+        @Override public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    dragging = true;
+                    downY = e.getRawY();
+                    startY = panelLp.y;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    int max = getResources().getDisplayMetrics().heightPixels - v.getHeight();
+                    panelLp.y = Math.max(0, Math.min(startY + Math.round(e.getRawY() - downY), Math.max(0, max)));
+                    if (panel != null) wm.updateViewLayout(panel, panelLp);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    Store.setSetting(SwipeService.this, "barY", "" + panelLp.y);
+                    return true;
+                default:
+                    return true;
+            }
+        }
+    }
+
+    private Rect panelRect() {
+        if (panel == null || panel.getHeight() == 0) return null;
+        int[] p = new int[2];
+        panel.getLocationOnScreen(p);
+        return new Rect(p[0], p[1], p[0] + panel.getWidth(), p[1] + panel.getHeight());
+    }
+
     private void hidePanel() {
+        dragging = false;
         if (panel != null && wm != null) {
             try { wm.removeView(panel); } catch (Exception ignored) { }
         }
@@ -730,6 +805,7 @@ public class SwipeService extends AccessibilityService {
     /** Ogni passo è protetto: un errore ferma il giro e lo mostra, senza far chiudere l'app. */
     private void later(Runnable r, long ms) {
         h.postDelayed(() -> {
+            if (dragging) { later(r, 300); return; }     // fermo mentre Vale sposta la barra
             try { r.run(); }
             catch (Throwable t) {
                 Store.put(this, Store.DUMP, "ERRORE: " + android.util.Log.getStackTraceString(t));

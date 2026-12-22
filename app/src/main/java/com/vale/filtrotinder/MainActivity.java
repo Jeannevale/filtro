@@ -5,6 +5,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
@@ -61,6 +63,24 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
+    private static final int PICK_SOUND = 7;
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK_SOUND || res != RESULT_OK || data == null) return;
+        Uri u = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+        if (u == null) return;
+        String name = "Tono del telefono";
+        try {
+            Ringtone r = RingtoneManager.getRingtone(this, u);
+            if (r != null && r.getTitle(this) != null) name = r.getTitle(this);
+        } catch (Exception ignored) { }
+        Store.setSetting(this, "soundUri", u.toString());
+        Store.setSetting(this, "soundName", name);
+        if (web != null) web.evaluateJavascript("window.onAppResume && window.onAppResume()", null);
+    }
+
     private boolean online() {
         try {
             ConnectivityManager cm = getSystemService(ConnectivityManager.class);
@@ -105,6 +125,23 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String getSetting(String k, String def) { return Store.setting(MainActivity.this, k, def); }
 
         @JavascriptInterface public void setSetting(String k, String v) { Store.setSetting(MainActivity.this, k, v); }
+
+        @JavascriptInterface public void pickSound() {
+            runOnUiThread(() -> {
+                try {
+                    String now = Store.setting(MainActivity.this, "soundUri", "");
+                    startActivityForResult(new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, false)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Suono di Filtro")
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                                    now.isEmpty() ? null : Uri.parse(now)), PICK_SOUND);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Elenco dei toni non disponibile", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
 
         @JavascriptInterface public void testSound() { runOnUiThread(() -> Sound.play(MainActivity.this)); }
 

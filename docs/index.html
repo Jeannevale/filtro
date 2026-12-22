@@ -88,7 +88,7 @@
   </section>
 
   <button class="go" id="btnGo">Avvia su Tinder</button>
-  <p class="hint" style="text-align:center">Sopra Tinder compare una barra: ❤ / ✗ per decidere, ⏸ pausa, 🔍 diagnosi.</p>
+  <p class="hint" style="text-align:center">Sopra Tinder compare una barra: ❤ / ✗ per decidere, ⏸ pausa, 🔍 diagnosi. Trascinala in su o in giù per spostarla.</p>
 
   <section class="card" style="margin-top:14px">
     <h2>Ultima sessione</h2>
@@ -107,7 +107,12 @@
       <button class="btn small" id="btnSound">Prova</button>
       <span class="sw"><input type="checkbox" role="switch" id="swSound"><i></i></span>
     </div>
-    <p class="hint" id="soundHint">È il suono di notifica del telefono: in modalità silenziosa non si sente.</p>
+    <div class="row" id="toneRow" style="margin-top:12px;flex-wrap:wrap" hidden>
+      <span style="flex:1;min-width:120px;color:var(--soft);font-size:14px">Tono: <b id="toneName" style="color:var(--ink)"></b></span>
+      <button class="btn small" id="btnOwn">Usa quello di Filtro</button>
+      <button class="btn small" id="btnPick">Cambia</button>
+    </div>
+    <p class="hint" id="soundHint">Segue il volume delle notifiche: in modalità silenziosa non si sente.</p>
     <div class="row" style="border-top:1px solid var(--line);margin-top:14px;padding-top:14px">
       <label for="swStop" style="flex:1;font-weight:600">Fermati dopo un numero di profili</label>
       <span class="sw"><input type="checkbox" role="switch" id="swStop"><i></i></span>
@@ -149,7 +154,7 @@ const A = window.Android || {               // anteprima nel browser senza l'app
   serviceOn:()=>false, tinderInstalled:()=>true, nativeVersion:()=>0,
   openAccessibility(){}, openAppInfo(){}, start:()=> "Anteprima: apri dall'app",
   getKeywords:()=>localStorage.kw||"", setKeywords(j){localStorage.kw=j},
-  getSetting:(k,d)=>localStorage['set_'+k]??d, setSetting(k,v){localStorage['set_'+k]=v}, testSound(){},
+  getSetting:(k,d)=>localStorage['set_'+k]??d, setSetting(k,v){localStorage['set_'+k]=v}, testSound(){}, pickSound(){localStorage.set_soundUri="x";localStorage.set_soundName="Skyline";showTone()},
   getDump:()=> "", getStats:()=> "", copy(t){navigator.clipboard&&navigator.clipboard.writeText(t)}, openUrl(u){location.href=u}
 };
 const $ = id => document.getElementById(id);
@@ -185,7 +190,14 @@ function renderCats(){
   });
 }
 
+function showTone(){
+  if(!A.pickSound) return;                   // app più vecchia della v10
+  const own = !A.getSetting('soundUri','');
+  $('toneRow').hidden = false; $('btnOwn').hidden = own;
+  $('toneName').textContent = own ? 'Filtro' : A.getSetting('soundName','Tono del telefono');
+}
 function refresh(){
+  showTone();
   const on = A.serviceOn();
   $('pill').className = 'pill ' + (on?'on':'off');
   $('pillTxt').textContent = on ? 'Attivo' : 'Non attivo';
@@ -202,6 +214,8 @@ $('btnGo').onclick = () => { const err = A.start(); if(err) toast(err); };
 if(A.getSetting){
   $('swSound').checked = A.getSetting('askSound','1')==='1';
   $('swSound').onchange = e => { A.setSetting('askSound', e.target.checked?'1':'0'); if(e.target.checked) A.testSound(); };
+  $('btnPick').onclick = () => A.pickSound && A.pickSound();
+  $('btnOwn').onclick = () => { A.setSetting('soundUri',''); showTone(); A.testSound(); };
   $('btnSound').onclick = () => A.testSound();
   const showStop = () => {
     const n = +A.getSetting('stopAfter','0')||0;
