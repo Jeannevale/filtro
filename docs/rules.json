@@ -1,6 +1,6 @@
 {
-  "version": 4,
-  "minNativeVersion": 6,
+  "version": 5,
+  "minNativeVersion": 7,
   "apkUrl": "https://github.com/Jeannevale/filtro/releases/latest/download/FiltroTinder.apk",
 
   "defaultKeywords": {
@@ -24,12 +24,12 @@
   "stopWords": ["it's a match", "it’s a match", "è un match", "e' un match", "es ist ein match", "out of likes", "keine likes mehr", "hai esaurito i like", "like esauriti", "hai finito i like"],
 
   "timing": {
-    "stepMinMs": 2200, "stepMaxMs": 8700,
-    "distractProb": 0.15, "distractMinMs": 8000, "distractMaxMs": 33000,
-    "breakEveryMin": 12, "breakEveryMax": 25,
+    "stepMinMs": 700, "stepMaxMs": 1200,
+    "distractProb": 0, "distractMinMs": 8000, "distractMaxMs": 33000,
+    "breakEveryMin": 100000, "breakEveryMax": 100000,
     "breakMinMs": 90000, "breakMaxMs": 270000,
     "sessionMin": 40, "sessionMax": 70,
-    "swipeMsMin": 170, "swipeMsMax": 640,
-    "readMinMs": 1400, "readMaxMs": 3800
+    "swipeMsMin": 170, "swipeMsMax": 420,
+    "readMinMs": 700, "readMaxMs": 1400
   }
 }

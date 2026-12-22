@@ -56,7 +56,7 @@ public class SwipeService extends AccessibilityService {
     private TextView status;
     private Button bLike, bNo, bPause;
 
-    private boolean running, awaiting, profileOpen, decided, lastRight, retrying;
+    private boolean running, awaiting, profileOpen, decided, lastRight, retrying, rechecked;
     private int seen, liked, left, sessionMax, nextBreakAt, sameSig, waits;
     private String lastSig = "";
 
@@ -103,7 +103,7 @@ public class SwipeService extends AccessibilityService {
         profileOpen = false;
         seen = liked = left = sameSig = waits = 0;
         lastSig = "";
-        decided = retrying = false;
+        decided = retrying = rechecked = false;
         sessionMax = rules.sessionMin + rnd.nextInt(Math.max(1, rules.sessionMax - rules.sessionMin + 1));
         nextBreakAt = nextBreakGap();
         say("Apro Tinder…  ·  " + keywords.size() + " parole chiave");
@@ -127,7 +127,7 @@ public class SwipeService extends AccessibilityService {
         profileOpen = false;
         sameSig = waits = 0;
         lastSig = "";
-        decided = retrying = false;
+        decided = retrying = rechecked = false;
         bPause.setText("⏸");
         setDecisionVisible(false);
         if (seen >= sessionMax) sessionMax = seen + rules.sessionMin;
@@ -184,6 +184,12 @@ public class SwipeService extends AccessibilityService {
 
         String sig = signature(lines);
         if (sig.equals(lastSig)) {
+            if (!rechecked) {            // forse l'animazione non è finita: ricontrolla prima di agire
+                rechecked = true;
+                later(this::step, between(500, 800));
+                return;
+            }
+            rechecked = false;
             if (++sameSig >= 3) {
                 saveDump();
                 stopRun("lo swipe non sembra funzionare (premi 🔍)");
@@ -193,16 +199,16 @@ public class SwipeService extends AccessibilityService {
             sameSig = 0;
             lastSig = sig;
             decided = false;
+            rechecked = false;
         }
         retrying = false;
         // Stessa persona dopo uno scarto: non la rianalizza, chiude il profilo e riprova.
         // Dopo un like invece si richiede sempre conferma (potrebbe essere un'omonima).
         if (decided && !lastRight) {
             retrying = true;
-            say("Ancora la stessa persona, riprovo…  ·  " + counts());
             if (sameSig == 1) saveDump();
-            profileOpen = sameSig == 1;      // 1° tentativo: chiude il profilo; 2°: swipe sulla carta
-            later(() -> act(false), between(500, 1400));
+            profileOpen = sameSig == 2;      // il profilo è già stato chiuso: Indietro solo come ultima prova
+            later(() -> act(false), between(100, 400));
             return;
         }
 
@@ -210,10 +216,11 @@ public class SwipeService extends AccessibilityService {
         AccessibilityNodeInfo info = findInfo(root, getResources().getDisplayMetrics().heightPixels, 0);
         if (info != null) {
             click(info);
+            profileOpen = true;
             later(() -> analyze(lines), between(rules.readMin, rules.readMax));
         } else {
             profileOpen = false;
-            later(() -> analyze(lines), between(900, 2600));
+            later(() -> analyze(lines), between(500, 1200));
         }
     }
 
@@ -221,17 +228,7 @@ public class SwipeService extends AccessibilityService {
         if (!running) return;
         AccessibilityNodeInfo root = tinderRoot();
         LinkedHashSet<String> merged = new LinkedHashSet<>(cardLines);
-        // "Indietro" serve solo se il profilo si è davvero aperto, altrimenti farebbe uscire da Tinder.
-        profileOpen = false;
-        if (root != null) {
-            List<String> now = texts(root);
-            merged.addAll(now);
-            LinkedHashSet<String> added = new LinkedHashSet<>(now);
-            added.removeAll(cardLines);
-            LinkedHashSet<String> gone = new LinkedHashSet<>(cardLines);
-            gone.removeAll(now);
-            profileOpen = added.size() + gone.size() >= 2;
-        }
+        if (root != null) merged.addAll(texts(root));
         List<String> lines = new ArrayList<>(merged);
 
         String hitLine = null, hitWord = null;
@@ -273,23 +270,24 @@ public class SwipeService extends AccessibilityService {
     }
 
     private void closeThenSwipe(boolean right) {
-        later(() -> act(right), between(300, 1200));
+        later(() -> act(right), between(100, 400));
     }
 
-    /** Prima scelta: il pulsante di Tinder, che vale anche a profilo aperto. Altrimenti chiude e swipa. */
+    /** Prima richiude sempre il profilo (torna la foto principale), poi scarta o mette like. */
     private void act(boolean right) {
         if (!running) return;
+        if (profileOpen) {
+            profileOpen = false;
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            later(() -> act(right), between(450, 800));
+            return;
+        }
         AccessibilityNodeInfo root = tinderRoot();
         AccessibilityNodeInfo btn = root == null ? null
                 : findButton(root, right, getResources().getDisplayMetrics().heightPixels, 0);
         if (btn != null) {
-            profileOpen = false;
             click(btn);
             done(right);
-        } else if (profileOpen) {
-            performGlobalAction(GLOBAL_ACTION_BACK);
-            profileOpen = false;
-            later(() -> swipe(right), between(900, 2200));
         } else {
             swipe(right);
         }
@@ -329,7 +327,7 @@ public class SwipeService extends AccessibilityService {
     private void afterSwipe() {
         if (retrying) {                  // tentativo ripetuto: non conta come nuovo profilo
             retrying = false;
-            later(this::step, between(rules.stepMin, rules.stepMin + 2000));
+            later(this::step, between(rules.stepMin, rules.stepMax));
             return;
         }
         seen++;
@@ -345,7 +343,7 @@ public class SwipeService extends AccessibilityService {
             nextBreakAt = seen + nextBreakGap();
             say("Pausa di " + (wait / 60000 + 1) + " min…  ·  " + counts());
         } else {
-            say("Prossimo tra " + (wait / 1000 + 1) + " s  ·  " + counts());
+            say(counts());
         }
         later(this::step, wait);
     }
